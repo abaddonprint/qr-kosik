@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Doobjednať materiál</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#111; --muted:#666; --accent:#1f6feb; --ok:#2e7d32; --err:#c62828; --line:#e2e4e8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111317; --card:#1b1e24; --text:#f2f2f2; --muted:#9aa0a6; --accent:#4c8dff; --line:#2c3038; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; min-height:100dvh; background:var(--bg); color:var(--text);
+         font:16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display:flex; align-items:center; justify-content:center; padding:20px; }
+  .karta { width:100%; max-width:420px; background:var(--card); border-radius:20px; padding:24px 20px;
+           box-shadow:0 6px 30px rgba(0,0,0,.08); }
+  .tech { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+  h1 { font-size:22px; margin:6px 0 4px; }
+  .eshop { color:var(--muted); font-size:14px; margin-bottom:22px; }
+  .pocet { display:flex; align-items:center; justify-content:center; gap:16px; margin:8px 0 14px; }
+  .pocet button { width:64px; height:64px; border-radius:50%; border:1px solid var(--line); background:var(--bg);
+                  color:var(--text); font-size:32px; line-height:1; }
+  .pocet output { min-width:90px; text-align:center; font-size:48px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .ks { text-align:center; color:var(--muted); margin-top:-12px; margin-bottom:16px; }
+  .rychle { display:flex; gap:8px; justify-content:center; margin-bottom:22px; }
+  .rychle button { flex:1; height:44px; border-radius:12px; border:1px solid var(--line); background:var(--bg);
+                   color:var(--text); font-size:17px; font-weight:600; }
+  .rychle button.aktivne { border-color:var(--accent); color:var(--accent); }
+  .odoslat { width:100%; height:60px; border:0; border-radius:14px; background:var(--accent); color:#fff;
+             font-size:19px; font-weight:700; }
+  .odoslat:disabled { opacity:.6; }
+  .stav { margin-top:16px; text-align:center; font-weight:600; min-height:24px; }
+  .stav.ok { color:var(--ok); } .stav.chyba { color:var(--err); }
+  .hotovo { text-align:center; padding:12px 0; }
+  .hotovo .ikona { font-size:64px; }
+  .hotovo p { color:var(--muted); }
+</style>
+</head>
+<body>
+<main class="karta" id="karta">
+  <div class="tech" id="tech"></div>
+  <h1 id="nazov">Načítavam…</h1>
+  <div class="eshop" id="eshop"></div>
+
+  <div class="pocet">
+    <button type="button" id="minus" aria-label="Menej">−</button>
+    <output id="hodnota" aria-live="polite">1</output>
+    <button type="button" id="plus" aria-label="Viac">+</button>
+  </div>
+  <div class="ks">ks</div>
+  <div class="rychle" id="rychle"></div>
+
+  <button class="odoslat" id="odoslat" type="button">Pridať do košíka</button>
+  <div class="stav" id="stav"></div>
+</main>
+
+<script>
+(function () {
+  // Údaje sú za znakom # v odkaze z QR kódu – tie sa na server nikdy neposielajú.
+  const p = new URLSearchParams(location.hash.slice(1));
+  const kod = (p.get('k') || '').trim().toLowerCase();
+  const kanal = (p.get('t') || '').trim();
+  const server = (p.get('s') || 'https://ntfy.sh').replace(/\/+$/, '');
+  const $ = (id) => document.getElementById(id);
+
+  if (!kod || !kanal || !/^[\w-]+$/.test(kod) || !/^[\w-]+$/.test(kanal)) {
+    $('nazov').textContent = 'Neplatný QR kód';
+    $('eshop').textContent = 'Tento štítok neobsahuje produkt. Vytlač ho znova.';
+    document.querySelectorAll('.pocet, .ks, .rychle, .odoslat').forEach((e) => e.remove());
+    return;
+  }
+
+  $('nazov').textContent = p.get('n') || kod;
+  $('tech').textContent = p.get('tg') || '';
+  $('eshop').textContent = p.get('e') ? 'do košíka na ' + p.get('e') : '';
+  document.title = (p.get('n') || kod) + ' – doobjednať';
+
+  let pocet = 1;
+  const MAX = 99;
+  const rychle = [1, 2, 3, 5, 10];
+  rychle.forEach((n) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = n; b.dataset.n = n;
+    b.onclick = () => nastav(n);
+    $('rychle').appendChild(b);
+  });
+
+  function nastav(n) {
+    pocet = Math.max(1, Math.min(MAX, n));
+    $('hodnota').textContent = pocet;
+    document.querySelectorAll('#rychle button').forEach((b) => b.classList.toggle('aktivne', +b.dataset.n === pocet));
+  }
+  $('minus').onclick = () => nastav(pocet - 1);
+  $('plus').onclick = () => nastav(pocet + 1);
+  nastav(1);
+
+  $('odoslat').onclick = async () => {
+    const btn = $('odoslat');
+    btn.disabled = true;
+    $('stav').className = 'stav';
+    $('stav').textContent = 'Odosielam…';
+    try {
+      const r = await fetch(server + '/' + encodeURIComponent(kanal), {
+        method: 'POST',
+        body: kod + ' ' + pocet,
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      $('karta').innerHTML =
+        '<div class="hotovo"><div class="ikona">✅</div>' +
+        '<h1>Odoslané</h1><p>Do košíka na firemnom PC sa pridá <b>' + pocet + ' ks</b>.</p>' +
+        '<p>Túto stránku môžeš zavrieť.</p></div>';
+    } catch (e) {
+      btn.disabled = false;
+      $('stav').className = 'stav chyba';
+      $('stav').textContent = 'Nepodarilo sa odoslať (' + e.message + '). Skontroluj internet a skús znova.';
+    }
+  };
+})();
+</script>
+</body>
+</html>
